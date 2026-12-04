@@ -11,7 +11,7 @@
     vps.py verify [--full]
     vps.py export              # 打印订阅地址（请重定向到本机文件）
 
-阶段：init base cert xray sub maint verify | 其他：rules backup export cert-hook
+阶段：init base cert xray sub maint verify | 其他：rules backup export rotate-sub cert-hook
 """
 import argparse, base64, datetime, hashlib, http.client, ipaddress, json, os, pathlib, re, secrets
 import shutil, socket, ssl, subprocess, sys, tarfile, tempfile, time, urllib.parse, urllib.request
@@ -37,7 +37,6 @@ BACKUPS = pathlib.Path('/var/backups/my-vps')
 XRAY_BIN = pathlib.Path('/usr/local/bin/xray')
 XRAY_ASSETS = pathlib.Path('/usr/local/share/xray')
 XRAY_ETC = pathlib.Path('/etc/xray')
-XRAY_CERTS = XRAY_ETC / 'certs'
 XRAY_CONF = XRAY_ETC / 'config.json'
 TOOL_LINK = pathlib.Path('/usr/local/sbin/my-vps')
 
@@ -48,7 +47,7 @@ XRAY_VERSION = 'v26.7.28'
 XRAY_ASSET = {'amd64': ('Xray-linux-64.zip', '8195d909f1109b8f3d99eefe401a3c451d7bf4af71f24d3815420f77e5dd2a40'),
               'arm64': ('Xray-linux-arm64-v8a.zip', 'f5698bb218ada3b4022db26fafc39601c5f53b46b19eb76c9616325985807501')}
 
-PORT = {'http': 80, 'reality': 443, 'tls': 2443, 'sub': 2096, 'fallback': 8443}
+PORT = {'http': 80, 'reality': 443, 'sub': 2096, 'fallback': 8443}
 SUB_FILES = {'clash': 'clash.yaml', 'shadowrocket': 'shadowrocket.txt',
              'proxy': 'proxy-always.list', 'direct': 'direct-extra.list'}
 UA = 'my-vps/1'
@@ -247,9 +246,7 @@ def cmd_init(a):
     ssh_port = a.ssh_port or int(os.environ.get('SSH_CONNECTION', '0 0 0 22').split()[3])
     d = {'ip': a.ip, 'alias': a.alias, 'timezone': tz, 'ssh_port': ssh_port,
          'os': f"{os_id} {osr.get('VERSION_ID', '').strip(chr(34))}", 'arch': ar, 'memory_mb': mem,
-         'reality_name': f'{a.alias}-Reality', 'tls_name': f'{a.alias}-TLS',
-         # 证书续期后是否重启 Xray：重启最稳（断线几秒），确认 Xray 能热加载新证书后可以改成 false
-         'restart_xray_on_renew': old.get('restart_xray_on_renew', True),
+         'reality_name': f'{a.alias}-Reality',
          'done': old.get('done', {})}
     ETC.mkdir(mode=0o700, exist_ok=True)
     write(DEPLOY, json.dumps(d, indent=2, ensure_ascii=False), 0o600)
@@ -300,9 +297,9 @@ def cmd_base(a):
     write('/etc/sysctl.d/99-my-vps.conf', SYSCTL)
     run(['sysctl', '-p', '/etc/sysctl.d/99-my-vps.conf'], check=False)
 
-    say('防火墙（UFW）：只开放 SSH、80、443、2443、2096')
+    say('防火墙（UFW）：只开放 SSH、80、443、2096')
     run(['ufw', 'allow', f"{d['ssh_port']}/tcp"])
-    for p in ('http', 'reality', 'tls', 'sub'):
+    for p in ('http', 'reality', 'sub'):
         run(['ufw', 'allow', f'{PORT[p]}/tcp'])
     run(['ufw', 'default', 'deny', 'incoming'])
     run(['ufw', 'default', 'allow', 'outgoing'])
@@ -351,18 +348,6 @@ def cert_days_left(ip):
         return None
     end = datetime.datetime.strptime(m.group(1).replace('  ', ' '), '%b %d %H:%M:%S %Y %Z').replace(tzinfo=datetime.timezone.utc)
     return (end - datetime.datetime.now(datetime.timezone.utc)).total_seconds() / 86400
-
-
-def sync_certs(d):
-    """把 Let's Encrypt 的证书复制给 Xray 用（Xray 以普通用户运行，读不了 /etc/letsencrypt）。"""
-    full, key = cert_paths(d['ip'])
-    XRAY_ETC.mkdir(parents=True, exist_ok=True)
-    XRAY_CERTS.mkdir(parents=True, exist_ok=True)
-    for p in (XRAY_ETC, XRAY_CERTS):
-        shutil.chown(p, 'root', 'xray')
-        p.chmod(0o750)
-    for src, name, mode in ((full, 'fullchain.pem', 0o644), (key, 'privkey.pem', 0o640)):
-        write(XRAY_CERTS / name, pathlib.Path(src).read_bytes(), mode, owner=('root', 'xray'))
 
 
 def nginx_reload():
@@ -440,7 +425,7 @@ def cmd_cert(a):
         run([str(CERTBOT / 'bin/pip'), 'install', '-q', 'certbot>=5.4,<6'], timeout=900)
     ver = run([str(CERTBOT / 'bin/certbot'), '--version'], quiet=True).stdout.strip()
 
-    # 续期成功后的钩子：同步证书给 Xray → 重载 Nginx → 按配置重启 Xray
+    # 续期成功后的钩子：检查配置并重载 Nginx（Xray 的 Reality 入口不用证书，不受影响）
     write('/etc/letsencrypt/renewal-hooks/deploy/20-my-vps', f'#!/bin/sh\nset -eu\nexec {TOOL_LINK} cert-hook\n', 0o755)
 
     if not cert_ok(ip):
@@ -474,23 +459,27 @@ WantedBy=timers.target
 """)
     systemctl('daemon-reload')
     systemctl('enable', '--now', 'my-vps-cert-renew.timer')
-    sync_certs(d)
     write_nginx(d, c)
     mark('cert', certbot=ver)
     say('cert 完成')
 
 
+def cmd_rotate_sub(a):
+    """订阅地址泄露时使用：换一个新的随机路径，旧地址立刻 404。节点（UUID）不变，不会断线。"""
+    c = creds()
+    c['sub_token'] = secrets.token_urlsafe(24)
+    save_creds(c)
+    say('已生成新的订阅令牌，旧订阅地址立即失效；客户端需要重新导入新地址（remote.sh <名称> save 取回）')
+    cmd_sub(a)
+
+
 def cmd_cert_hook(a):
-    """certbot 续期成功后调用（也可手动运行）。--dry 只同步证书并检查 Nginx 配置，不重载、不重启。"""
-    d = deploy()
-    sync_certs(d)
+    """certbot 续期成功后调用（也可手动运行）。--dry 只检查 Nginx 配置，不重载。"""
     run(['nginx', '-t'])
     if a.dry:
         return say('cert-hook 自检通过（dry）')
-    systemctl('reload', 'nginx', check=False)
-    if d.get('restart_xray_on_renew', True):
-        systemctl('try-restart', 'xray', check=False)
-    say('证书已更新：Nginx 已重载' + ('，Xray 已重启' if d.get('restart_xray_on_renew', True) else '（Xray 由自己热加载新证书）'))
+    systemctl('reload', 'nginx')
+    say('证书已更新：Nginx 已重载')
 
 
 # ---------------------------------------------------------------- xray
@@ -537,27 +526,22 @@ def reality_keys():
 
 def build_xray_config(d, c):
     tpl = json.loads((TEMPLATES / 'xray.json').read_text())
-    mac = {'id': c['uuid_mac'], 'email': 'mac'}
-    phone = {'id': c['uuid_phone'], 'email': 'iphone'}
-    return fill(tpl, {
-        'IP': d['ip'], 'PORT_REALITY': PORT['reality'], 'PORT_TLS': PORT['tls'], 'PORT_FALLBACK': PORT['fallback'],
-        # Mac（Clash）身份在 Reality 上带 vision 流控；iPhone（Shadowrocket）身份不带；TLS 入口都不带 flow
-        'CLIENTS_REALITY': [dict(mac, flow='xtls-rprx-vision'), phone],
-        'CLIENTS_TLS': [mac, phone],
-        'REALITY_PRIVATE_KEY': c['reality_private'], 'REALITY_SHORT_ID': c['short_id'],
-        'CERT_FILE': str(XRAY_CERTS / 'fullchain.pem'), 'KEY_FILE': str(XRAY_CERTS / 'privkey.pem')})
+    # Mac（Clash）身份带 vision 流控；iPhone（Shadowrocket）身份不带 flow
+    clients = [{'id': c['uuid_mac'], 'email': 'mac', 'flow': 'xtls-rprx-vision'},
+               {'id': c['uuid_phone'], 'email': 'iphone'}]
+    return fill(tpl, {'IP': d['ip'], 'PORT_REALITY': PORT['reality'], 'PORT_FALLBACK': PORT['fallback'],
+                      'CLIENTS_REALITY': clients, 'REALITY_PRIVATE_KEY': c['reality_private'],
+                      'REALITY_SHORT_ID': c['short_id']})
 
 
 def xray_layout_problem(conf, d, c):
-    """检查 Xray 配置的结构：两个入口、两种身份、flow、空 SNI，以及 IPv4 出站的每一层。返回 None 或问题描述。"""
+    """检查 Xray 配置的结构：唯一入口、两种身份、flow、空 SNI，以及 IPv4 出站的每一层。返回 None 或问题描述。"""
     ib = {i.get('port'): i for i in conf.get('inbounds', [])}
-    if set(ib) != {PORT['reality'], PORT['tls']}:
-        return f'入口应当只有 {PORT["reality"]} 和 {PORT["tls"]}，实际是 {sorted(ib)}'
-    want = {PORT['reality']: {'mac': 'xtls-rprx-vision', 'iphone': ''}, PORT['tls']: {'mac': '', 'iphone': ''}}
-    for port, flows in want.items():
-        got = {x.get('email'): x.get('flow', '') for x in ib[port]['settings'].get('clients', [])}
-        if got != flows:
-            return f'{port} 入口的身份或 flow 不对'
+    if set(ib) != {PORT['reality']}:
+        return f'入口应当只有 {PORT["reality"]}，实际是 {sorted(ib)}'
+    got = {x.get('email'): x.get('flow', '') for x in ib[PORT['reality']]['settings'].get('clients', [])}
+    if got != {'mac': 'xtls-rprx-vision', 'iphone': ''}:
+        return f'{PORT["reality"]} 入口的身份或 flow 不对'
     rs = ib[PORT['reality']]['streamSettings']['realitySettings']
     if '' not in rs.get('serverNames', []) or d['ip'] not in rs.get('serverNames', []):
         return 'Reality 的 serverNames 必须同时包含服务器 IP 和空字符串（客户端不会把 IP 当 SNI 发送）'
@@ -615,7 +599,9 @@ def cmd_xray(a):
         die('证书不可用，请先完成 cert 阶段')
     ensure_user('xray')
     install_xray()
-    sync_certs(d)
+    XRAY_ETC.mkdir(parents=True, exist_ok=True)
+    shutil.chown(XRAY_ETC, 'root', 'xray')
+    XRAY_ETC.chmod(0o750)
     if 'reality_private' not in c:
         c['reality_private'], c['reality_public'] = reality_keys()
         save_creds(c)
@@ -637,11 +623,11 @@ def cmd_xray(a):
     systemctl('restart', 'xray')
     for _ in range(20):
         listening = run(['ss', '-Hlnt'], quiet=True).stdout
-        if f":{PORT['reality']} " in listening and f":{PORT['tls']} " in listening:
+        if f":{PORT['reality']} " in listening:
             break
         time.sleep(1)
     else:
-        die(f'Xray 没有监听 {PORT["reality"]} / {PORT["tls"]}：journalctl -u xray -n 50')
+        die(f'Xray 没有监听 {PORT["reality"]}：journalctl -u xray -n 50')
     mark('xray', version=XRAY_VERSION)
     say('xray 完成')
 
@@ -842,10 +828,7 @@ def clash_proxies(d, c):
         f"- name: {q(d['reality_name'])}", '  type: vless', f'  server: {q(ip)}', f"  port: {PORT['reality']}",
         f"  uuid: {q(c['uuid_mac'])}", '  network: tcp', '  udp: true', '  tls: true', '  flow: xtls-rprx-vision',
         f'  servername: {q(ip)}', '  client-fingerprint: chrome',
-        '  reality-opts:', f"    public-key: {q(c['reality_public'])}", f"    short-id: {q(c['short_id'])}",
-        f"- name: {q(d['tls_name'])}", '  type: vless', f'  server: {q(ip)}', f"  port: {PORT['tls']}",
-        f"  uuid: {q(c['uuid_mac'])}", '  network: tcp', '  udp: true', '  tls: true',
-        f'  servername: {q(ip)}', '  client-fingerprint: chrome', '  skip-cert-verify: false']
+        '  reality-opts:', f"    public-key: {q(c['reality_public'])}", f"    short-id: {q(c['short_id'])}"]
 
 
 def render_clash(d, c, src, user_proxy, user_direct, base_direct):
@@ -870,7 +853,7 @@ def render_clash(d, c, src, user_proxy, user_direct, base_direct):
     text = inject(text, 'USER_DIRECT_RULES', clash_rule_lines(user_direct, 'DIRECT'))
     text = inject(text, 'BASE_DIRECT_RULES', clash_rule_lines(base_direct, 'DIRECT'))
     text = inject(text, 'UPSTREAM_RULES', upstream)
-    text = fill(text, {'SERVER_IP': d['ip'], 'SERVER_URL': base, 'REALITY_NAME': d['reality_name'], 'TLS_NAME': d['tls_name']})
+    text = fill(text, {'SERVER_IP': d['ip'], 'SERVER_URL': base, 'REALITY_NAME': d['reality_name']})
     if '{{' in text or '#@' in text:
         die('渲染后的 Clash 配置里还有没替换的占位符')
     return text if text.endswith('\n') else text + '\n'
@@ -886,8 +869,8 @@ def clash_problems(text):
     bad = []
     names = {p['name'] for p in conf.get('proxies', [])}
     groups = {g['name']: g for g in conf.get('proxy-groups', [])}
-    if len(names) != 2:
-        bad.append(f'节点数量应为 2，实际 {len(names)}')
+    if len(names) != 1:
+        bad.append(f'节点数量应为 1，实际 {len(names)}')
     for g in groups.values():
         for p in g['proxies']:
             if p not in names and p not in groups:
@@ -911,16 +894,12 @@ def clash_problems(text):
 
 
 def vless_links(d, c):
-    """Shadowrocket 订阅：两条 vless:// 链接（iPhone 身份，不带 flow）。"""
+    """Shadowrocket 订阅：一条 vless:// 链接（iPhone 身份，不带 flow）。"""
     ip = d['ip']
-
-    def link(port, params, name):
-        qs = urllib.parse.urlencode(params, quote_via=urllib.parse.quote)
-        return f"vless://{c['uuid_phone']}@{ip}:{port}?{qs}#{urllib.parse.quote(name)}"
-    reality = {'type': 'tcp', 'encryption': 'none', 'security': 'reality', 'pbk': c['reality_public'],
-               'fp': 'chrome', 'sni': ip, 'sid': c['short_id'], 'spx': '/'}
-    tls = {'type': 'tcp', 'encryption': 'none', 'security': 'tls', 'fp': 'chrome', 'sni': ip, 'alpn': 'h2,http/1.1'}
-    return [link(PORT['reality'], reality, d['reality_name']), link(PORT['tls'], tls, d['tls_name'])]
+    params = {'type': 'tcp', 'encryption': 'none', 'security': 'reality', 'pbk': c['reality_public'],
+              'fp': 'chrome', 'sni': ip, 'sid': c['short_id'], 'spx': '/'}
+    qs = urllib.parse.urlencode(params, quote_via=urllib.parse.quote)
+    return [f"vless://{c['uuid_phone']}@{ip}:{PORT['reality']}?{qs}#{urllib.parse.quote(d['reality_name'])}"]
 
 
 def sub_urls(d, c):
@@ -985,7 +964,7 @@ def check_subscriptions(d, c):
     try:
         st, _, body = fetch(ip, PORT['sub'], f"/s/{token}/{SUB_FILES['shadowrocket']}", {'User-Agent': 'Shadowrocket'})
         text = base64.b64decode(body.strip() + b'=' * (-len(body.strip()) % 4)).decode('utf-8', 'replace')
-        res['shadowrocket'] = st == 200 and text.count('vless://') == 2
+        res['shadowrocket'] = st == 200 and text.count('vless://') == 1
     except Exception:
         res['shadowrocket'] = False
     try:
@@ -1103,28 +1082,23 @@ def free_ports(n):
 
 
 def e2e_client_config(d, c, ports, flat):
-    """用 Xray 自己当客户端，经本机回环连到 443 / 2443，模拟 Mac 和 iPhone 两种身份。"""
-    paths = [('reality', c['uuid_mac'], 'xtls-rprx-vision'), ('reality', c['uuid_phone'], ''),
-             ('tls', c['uuid_mac'], ''), ('tls', c['uuid_phone'], '')]
+    """用 Xray 自己当客户端，经本机回环连到 443，模拟 Mac 和 iPhone 两种身份。"""
+    paths = [(c['uuid_mac'], 'xtls-rprx-vision'), (c['uuid_phone'], '')]
     inbounds, outbounds, rules = [], [], []
-    for i, ((kind, uid, flow), port) in enumerate(zip(paths, ports)):
+    for i, ((uid, flow), port) in enumerate(zip(paths, ports)):
         user = {'id': uid, 'encryption': 'none'}
         if flow:
             user['flow'] = flow
-        settings = dict(user, address='127.0.0.1', port=PORT[kind]) if flat else \
-            {'vnext': [{'address': '127.0.0.1', 'port': PORT[kind], 'users': [user]}]}
-        if kind == 'reality':
-            stream = {'network': 'tcp', 'security': 'reality', 'realitySettings': {
-                'serverName': d['ip'], 'fingerprint': 'chrome', 'publicKey': c['reality_public'],
-                'shortId': c['short_id'], 'spiderX': '/'}}
-        else:
-            stream = {'network': 'tcp', 'security': 'tls', 'tlsSettings': {
-                'serverName': d['ip'], 'fingerprint': 'chrome', 'alpn': ['h2', 'http/1.1']}}
+        settings = dict(user, address='127.0.0.1', port=PORT['reality']) if flat else \
+            {'vnext': [{'address': '127.0.0.1', 'port': PORT['reality'], 'users': [user]}]}
+        stream = {'network': 'tcp', 'security': 'reality', 'realitySettings': {
+            'serverName': d['ip'], 'fingerprint': 'chrome', 'publicKey': c['reality_public'],
+            'shortId': c['short_id'], 'spiderX': '/'}}
         inbounds.append({'tag': f'in-{i}', 'listen': '127.0.0.1', 'port': port, 'protocol': 'socks', 'settings': {'udp': False}})
         outbounds.append({'tag': f'out-{i}', 'protocol': 'vless', 'settings': settings, 'streamSettings': stream})
         rules.append({'type': 'field', 'inboundTag': [f'in-{i}'], 'outboundTag': f'out-{i}'})
     return {'log': {'loglevel': 'warning'}, 'inbounds': inbounds, 'outbounds': outbounds, 'routing': {'rules': rules}}, \
-        ['Reality + vision（Mac 身份）', 'Reality（iPhone 身份）', 'TLS（Mac 身份）', 'TLS（iPhone 身份）']
+        ['Reality + vision（Mac 身份）', 'Reality（iPhone 身份）']
 
 
 def curl_via(port, url, timeout=15):
@@ -1132,9 +1106,9 @@ def curl_via(port, url, timeout=15):
 
 
 def e2e_checks(d, c):
-    """端到端实测：四条路径（两个节点 × 两种身份）都要能代理上网，出口是服务器的 IPv4，IPv6 目标必须连不上。"""
+    """端到端实测：两种身份（Mac / iPhone）都要能通过 Reality 代理上网，出口是服务器的 IPv4，IPv6 目标必须连不上。"""
     rows = []
-    ports = free_ports(4)
+    ports = free_ports(2)
     with tempfile.TemporaryDirectory(prefix='my-vps-e2e-') as td:
         cfg_path = pathlib.Path(td) / 'client.json'
         for flat in (False, True):      # Xray 新旧版本的 vless 出站写法不同，哪个能过 -test 就用哪个
@@ -1189,26 +1163,33 @@ def cmd_verify(a):
         rows.append((name, bool(ok), hint))
 
     for u in ('xray', 'nginx'):
-        check(f'服务 {u}', active(u))
+        check(f'服务 {u} 在运行，且开机自启（重启服务器后会自己回来）',
+              active(u) and run(['systemctl', 'is-enabled', u], check=False, quiet=True).stdout.strip() == 'enabled')
     for t in ('my-vps-cert-renew.timer', 'my-vps-rules.timer', 'my-vps-backup.timer'):
         check(f'定时器 {t}', active(t))
     days = cert_days_left(ip)
     check('IP 证书有效（含本机 IP，剩余超过 1 天）' + (f'：还剩 {days:.1f} 天' if days is not None else ''), cert_ok(ip),
           '续期不会提前发出邮件通知；看 journalctl -u my-vps-cert-renew，通常是 80 端口被安全组拦了')
     listening = run(['ss', '-Hlnt'], quiet=True).stdout
-    for p in ('http', 'reality', 'tls', 'sub'):
+    for p in ('http', 'reality', 'sub'):
         check(f'端口 {PORT[p]} 在监听', f':{PORT[p]} ' in listening)
     check(f'回落站点 127.0.0.1:{PORT["fallback"]} 在监听', f'127.0.0.1:{PORT["fallback"]} ' in listening)
-    for p in ('reality', 'tls', 'sub'):
-        check(f'{PORT[p]} 的 TLS 证书受系统信任（Reality 端口应当回落到正常站点）', tls_trusted(ip, PORT[p]))
+    for p in ('reality', 'sub'):
+        check(f'{PORT[p]} 的 TLS 证书受系统信任' + ('（别人探测 443 时看到的正常站点）' if p == 'reality' else ''), tls_trusted(ip, PORT[p]))
 
     res = check_subscriptions(d, c)
     check('Clash 订阅可取回，且与本地渲染结果一致', res['clash'])
-    check('Shadowrocket 订阅可取回（两条 vless 链接）', res['shadowrocket'])
+    check('Shadowrocket 订阅可取回（一条 vless 链接）', res['shadowrocket'])
     check('错误的订阅路径返回 404', res['wrong_token_404'])
     src = load_sources()
     bad = rule_problems(src)
     check('规则镜像完整且格式匹配', not bad, '；'.join(bad))
+    try:
+        age = (time.time() - load(MIRROR_STATE)['at']) / 86400
+    except (OSError, ValueError, KeyError):
+        age = 99
+    check(f'规则镜像最近 3 天内刷新过（距上次 {age:.1f} 天）', age < 3,
+          '每天自动刷新一次，连续失败说明服务器连不上 GitHub；看 journalctl -u my-vps-rules，或手动 remote.sh <名称> rules')
 
     try:
         conf = json.loads(XRAY_CONF.read_text())
@@ -1241,13 +1222,12 @@ def cmd_verify(a):
             ok = False
         check('证书续期演练（certbot renew --dry-run）', ok)
         p = run([str(TOOL_LINK), 'cert-hook', '--dry'], check=False, quiet=True)
-        check('续期钩子自检（同步证书、nginx -t）', p.returncode == 0, (p.stderr or p.stdout).strip()[-200:])
+        check('续期钩子自检（nginx -t）', p.returncode == 0, (p.stderr or p.stdout).strip()[-200:])
         try:
-            same = disk_cert_sha(ip) == served_cert_sha('127.0.0.1', PORT['tls'], ip) == served_cert_sha('127.0.0.1', PORT['sub'], ip)
+            same = disk_cert_sha(ip) == served_cert_sha('127.0.0.1', PORT['sub'], ip)
         except Exception:
             same = False
-        check('2443（Xray）和 2096（Nginx）正在使用磁盘上最新的证书', same,
-              '续期后 Xray 没换上新证书：把 /etc/my-vps/deploy.json 里的 restart_xray_on_renew 设为 true')
+        check('Nginx 正在使用磁盘上最新的证书', same, '证书已续期但 Nginx 没换上：systemctl reload nginx')
 
     for name, ok, hint in rows:
         print(f"{'PASS' if ok else 'FAIL'}  {name}{'  → ' + hint if hint and not ok else ''}")
@@ -1286,13 +1266,19 @@ def cmd_export(a):
 
 ## 节点
 
-- `{d['reality_name']}`：Reality 主力节点（TCP {PORT['reality']}）
-- `{d['tls_name']}`：VLESS + TLS 备用节点（TCP {PORT['tls']}）
+- `{d['reality_name']}`：Reality 节点（TCP {PORT['reality']}）
 
 ## 日常
 
 - 改规则：编辑仓库里的 `rules/proxy-always.list` / `rules/direct-extra.list`，运行 `local/remote.sh {d['alias']} sync`，客户端更新订阅即可。
 - 出发前和到达新网络后：`local/check-mac.sh {d['alias']}`。
+- 服务器体检：`local/remote.sh {d['alias']} verify`，全部 PASS 才算正常。
+- 订阅地址泄露了：`local/remote.sh {d['alias']} rotate-sub`，旧地址立刻失效，再 `save` 一次拿新地址，客户端重新导入。
+
+## 一定要备份的东西
+
+- **`~/.ssh/my-vps/{d['alias']}/`**：服务器已关闭密码登录，这把密钥丢了就进不去服务器（只能去服务商后台重装系统）。
+- **服务器配置备份**：`local/remote.sh {d['alias']} pull-backup`，拉到本机 `backups/`（含密钥，不要提交到 Git）。服务器坏了重装后，靠它可以保持 UUID 和订阅地址不变。
 """)
     return 0
 
@@ -1309,7 +1295,7 @@ def main():
     i.add_argument('--alias', default='vps', help='节点名前缀，也是 ssh 名称（默认 vps）')
     i.add_argument('--timezone', help='时区；不填沿用服务器当前时区')
     i.add_argument('--ssh-port', type=int)
-    for name in PHASES + ['all', 'backup', 'rules']:
+    for name in PHASES + ['all', 'backup', 'rules', 'rotate-sub']:
         sp.add_parser(name)
     v = sp.add_parser('verify')
     v.add_argument('--full', action='store_true', help='额外做证书续期演练和证书一致性检查')

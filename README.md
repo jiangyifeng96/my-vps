@@ -3,18 +3,14 @@
 一台 VPS，一个出口 IP，给 Mac（Clash Verge Rev）和 iPhone（Shadowrocket）用。
 目标场景：在大陆驻场几个月，国内站点直连，其余一律从服务器出去，**对外只暴露服务器的 IPv4**。
 
-参考并精简自开源项目 [nevertoday/xiaoxiaodong-vps](https://github.com/nevertoday/xiaoxiaodong-vps)（MIT，见 `LICENSE-xiaoxiaodong-vps`）：
-去掉了 3x-ui 面板、CLIProxyAPI、订阅中间层、流量显示和多语言，只保留代理本身。
-
 ## 结构
 
 ```
 你的 Mac / iPhone
   ├─ 订阅（Clash / Shadowrocket） ── HTTPS 2096 ─ Nginx ─ 随机路径下的静态文件
   ├─ 规则镜像 ────────────────────── HTTPS 2096 /rules/ ─ Nginx（服务器每天从上游同步，客户端不用连 GitHub）
-  ├─ 主力节点 Reality ────────────── TCP 443  ─ Xray（认证失败的连接回落到 127.0.0.1:8443 的正常 HTTPS 站点）
-  └─ 备用节点 VLESS+TLS ──────────── TCP 2443 ─ Xray（同一张 Let's Encrypt IP 证书）
-管理：ssh <名称>（TCP 22，只允许密钥）　开放端口：22 / 80 / 443 / 2443 / 2096
+  └─ 代理节点 Reality ────────────── TCP 443  ─ Xray（认证失败的连接回落到 127.0.0.1:8443 的正常 HTTPS 站点）
+管理：ssh <名称>（TCP 22，只允许密钥）　开放端口：22 / 80 / 443 / 2096
 ```
 
 | 目录 | 内容 |
@@ -25,7 +21,7 @@
 
 仓库里**没有任何密钥**：UUID、Reality 密钥、订阅路径都在服务器上现生成，用 `remote.sh <名称> save` 取回。
 
-## 分流规则（已定稿）
+## 分流规则
 
 只有两个结果：**代理**或**直连**，兜底走代理。匹配顺序，从上到下，先命中先生效：
 
@@ -38,8 +34,8 @@
 
 要点：
 - **必走代理清单排在所有直连规则前面**，所以即使 Claude/Gemini 的某个域名混进了国内列表、Apple 或微软规则集，也不会让对方看到大陆 IP。
-- Apple / 微软 / OneDrive 按你的决定保持直连（它们在 GFW 列表之前）。要改回代理，把 `sources.json` 里这三项的 `policy` 改成 `PROXY` 再 `sync`。
-- 比讨论时多保留了一个上游维护的 AI 规则集 `ai-non-cn`（放在直连规则之前，防止新出的 AI 域名落进微软/Google 直连规则）。不想要就从 `sources.json` 里删掉那一行。
+- Apple / 微软 / OneDrive 保持直连（它们在 GFW 列表之前）。要改回代理，把 `sources.json` 里这三项的 `policy` 改成 `PROXY` 再 `sync`。
+- 上游维护的 AI 规则集 `ai-non-cn` 放在直连规则之前，防止新出的 AI 域名落进微软/Google 直连规则。不想要就从 `sources.json` 里删掉那一行。
 - 所有 IP 类规则都带 `no-resolve`，不在名单里的海外域名不会先被国内 DNS 解析（防 DNS 泄露）。代价：没收录进国内名单、却托管在国内的网站会绕道服务器——能打开，只是慢；把它加进 `direct-extra.list` 即可。
 - DNS：fake-ip；**默认走境外 DoH（1.1.1.1 / 8.8.8.8，经代理）**，只有最终直连的域名才用阿里 / 腾讯 DoH。
 
@@ -57,70 +53,73 @@
 
 ## 首次部署
 
-**服务器要求**：独立公网 IPv4；**80 端口能从公网访问**（IP 证书续期必需，服务商有安全组/防火墙要放行 TCP 80、443、2443、2096）；
+**服务器要求**：独立公网 IPv4；**80 端口能从公网访问**（IP 证书续期必需，服务商有安全组/防火墙要放行 TCP 80、443、2096）；
 Ubuntu 22.04+ / Debian 12+（x86_64 或 arm64，Python ≥ 3.10）；有 root。
 
 ```bash
-# 1. 建立 ssh 名称（以后 ssh tw 直接登录）。三种登录方式选一种：
+# 1. 建立 ssh 名称（以后 ssh tw 直接登录）。两种登录方式选一种：
 ./local/connect.sh --alias tw --host 1.2.3.4 --password-prompt     # 终端里输入密码
 ./local/connect.sh --alias tw --host 1.2.3.4 --key ~/Desktop/key   # 服务商给的是私钥
-# 2. 一键部署：上传 → 初始化 → 系统加固 → 证书 → Xray → 订阅 → 定时任务 → 验收
+# 2. 一键部署：上传 → 初始化 → 系统加固 → 证书 → Xray → 订阅 → 定时任务 → 验收，结束时自动把订阅地址存到桌面
 ./local/remote.sh tw deploy --ip 1.2.3.4 --timezone Asia/Taipei
-# 3. 把订阅地址存到桌面（不会打印在终端）
-./local/remote.sh tw save
 ```
 
 每个阶段都可以重复执行；报错时先看「停止：」后面的原因，修好后重跑同一阶段（`remote.sh tw cert` 等）。
-部署完成后服务器**关闭密码登录**，只能用 `~/.ssh/my-vps/<名称>/` 里的密钥——请备份这个目录，也请定期 `remote.sh tw pull-backup`。
+部署完成后服务器**关闭密码登录**，只能用 `~/.ssh/my-vps/<名称>/` 里的密钥。
+
+### 一定要备份的两样东西
+
+- **`~/.ssh/my-vps/<名称>/`**：这把密钥丢了就进不去服务器（只能去服务商后台重装系统）。
+- **服务器配置备份**：`./local/remote.sh tw pull-backup`，拉到本机 `backups/`（含密钥，已在 `.gitignore`）。服务器每天自动备份 7 份，但只留在服务器本机；服务器坏了重装后，靠本机这份可以保持 UUID 和订阅地址不变。
 
 ## 客户端
 
 **Mac · Clash Verge Rev**（旧的 Clash for Windows 不支持 Reality）
-1. 订阅 → 粘贴 `save` 导出文件里的 Clash 订阅地址。
+1. 订阅 → 粘贴桌面 `my-server-<名称>.md` 里的 Clash 订阅地址。
 2. 选「**规则**」模式（不要用全局，否则国内站也走代理）。
 3. 打开「**虚拟网卡模式（TUN）**」。只开系统代理的话，浏览器 WebRTC 的 UDP 会从本地网络直接出去，泄露真实 IP。
-4. Clash 设置里的「IPv6」保持关闭；仍然泄露时见下面 `check-mac.sh` 的处理办法。
-5. 分组 `PROXY` 默认选 `AUTO`（Reality 不通时自动切到 TLS 备用节点），也可以手动指定。
+4. Clash 设置里的「IPv6」保持关闭；仍然泄露时见下面的 `check-mac.sh`。
 
 **iPhone · Shadowrocket**
-1. 添加订阅 → 粘贴 Shadowrocket 订阅地址，得到两个节点。
-2. 分流规则按你的决定在手机上自己设。**至少把「必走代理」对照一遍**：`save` 导出文件里有一个 `proxy-always.list` 地址，
+1. 添加订阅 → 粘贴 Shadowrocket 订阅地址，得到一个节点。
+2. 分流规则在手机上自己设。**至少把「必走代理」对照一遍**：桌面文件里有一个 `proxy-always.list` 地址，
    可以在 Shadowrocket 的「配置 → 规则 → 添加规则 → RULE-SET」里用它，策略选「代理」，放在最前面；`direct-extra.list` 同理，策略选「直连」。
 3. iPhone 用的是**另一套 UUID**（不带 vision 流控），Mac 的订阅不能导进去。
 
 ## 出发前的硬性关口
 
-方案的 Xray 配置、Clash 的 DNS 设计是新写的，**没有在真实服务器和真实客户端上跑过**。必须在台湾验收通过再出发：
+Xray 配置和 Clash 的 DNS 设计是新写的，**没有在真实服务器和真实客户端上跑过**。必须在台湾验收通过再出发：
 
-1. `./local/remote.sh tw verify --full`：服务器端验收，全部 PASS。其中「端到端」四项是用 Xray 自己当客户端，实测两个节点 × 两种身份（Mac / iPhone）都能上网、出口是服务器的 IPv4、IPv6 目标连不上。
+1. `./local/remote.sh tw verify --full`：服务器端验收，全部 PASS。其中「端到端」两项是用 Xray 自己当客户端，实测 Mac / iPhone 两种身份都能通过 Reality 上网、出口是服务器的 IPv4、IPv6 目标连不上。
 2. Mac 上开 TUN、规则模式，跑 `./local/check-mac.sh tw`：TCP 连通、证书剩余天数、出口 IPv4、IPv6、WebRTC/STUN、DNS 都 PASS。
 3. 手动：`ipinfo.io` 国家不是 CN；Claude / ChatGPT / Gemini 能正常登录和使用；淘宝、微信、B 站直连正常；微信发图片正常。
-4. iPhone：两个节点各连一次，出口 IP 是服务器。
-5. 在 Mac 上直接用手机热点（另一家运营商）再跑一遍步骤 2——台湾到大陆的线路质量只能这样提前看到。
-6. 把服务器的 `restart_xray_on_renew` 保持 `true`（默认）。证书每约 6 天续期一次，续期后会重启 Xray（断线几秒，客户端自动重连）。
-   想避免这几秒，等你实测确认 Xray 能热加载新证书（`verify --full` 里「正在使用磁盘上最新的证书」在一次真实续期后仍 PASS）再改成 `false`（`/etc/my-vps/deploy.json`）。
+4. iPhone：连上节点，出口 IP 是服务器。
+5. 用手机热点（另一家运营商）再跑一遍步骤 2——台湾到大陆的线路质量只能这样提前看到。
+6. 重启一次服务器（`ssh tw reboot`），等 2 分钟后再跑 `verify`，确认 Xray、Nginx、定时器都自己回来了。
 
 **到了大陆之后**：每换一个网络（酒店、公司、家里宽带）先跑 `check-mac.sh tw`。大陆的电信、联通、移动很多已有 IPv6，
 如果 IPv6 那一项 FAIL，说明 IPv6 绕过了虚拟网卡，网站会看到你的大陆 IPv6；按脚本提示用 `networksetup` 暂时关掉当前网络服务的 IPv6，回台湾后再恢复。
 
+## 出问题怎么办
+
+先在 Mac 上跑 `./local/check-mac.sh tw`，再跑 `./local/remote.sh tw verify`，看哪一项 FAIL。
+
+| 现象 | 先做 |
+| --- | --- |
+| 连不上，`check-mac.sh` 里 TCP 443 不通 | 换手机热点试。热点能通：当前网络的问题；都不通：服务器或 IP 的问题，`ssh tw` 能登录的话 `verify` 看服务是否在运行 |
+| `ssh tw` 也登录不了 | 服务商后台看服务器是否开机；还不行用后台的 VNC 控制台 |
+| 订阅更新失败 / 规则下载不了 | `check-mac.sh` 的证书项，剩余 < 2 天就是续期失败：`ssh tw 'journalctl -u my-vps-cert-renew -n 30'`，通常是 80 端口被安全组拦了 |
+| 某个网站走错了（该直连的走了代理，或反过来） | 加进 `direct-extra.list` 或 `proxy-always.list`，`remote.sh tw sync`，客户端更新订阅 |
+| 订阅地址发给了别人 | `./local/remote.sh tw rotate-sub`，再 `save`，客户端重新导入；旧地址立刻失效 |
+| 服务器被重装 / 换了新服务器 | 用 `pull-backup` 拉到的备份恢复，或直接重新 `deploy`（会生成新的 UUID 和订阅地址，客户端要重新导入） |
+
+不要为了「修好」去关证书校验、改用自签名证书或开全局模式。
+
 ## 已知风险与未验证项
 
-- 如果大陆的网络到这个 IP 不通，配置层面没有办法（换 IP / 线路只能找服务商）。单台服务器是最大的单点风险；出发前建议再备一台不同服务商、不同网段的机器。
-- 证书是 Let's Encrypt IP 证书，约 6 天有效，**没有邮件通知**。靠 `check-mac.sh`（剩余 < 2 天会 WARN）和 `verify` 发现续期失败；Reality 主节点不依赖证书，证书失效时坏掉的是 2443 备用节点和订阅更新。
-- Xray 固定 v26.7.28，沿用原作者的 SHA-256（该版本已在生产环境同时验证过 Shadowrocket 与 Mihomo）。升级前必须先在测试机上用真实客户端验证。
-- Reality 的 `serverNames` 同时含服务器 IP 和空字符串，原因同样沿用原作者：客户端不会把 IP 当 SNI 发送。
+- 如果大陆的网络到这个 IP 不通，配置层面没有办法（换 IP / 线路只能找服务商）。单台服务器、单个节点是最大的单点风险；出发前建议再备一台不同服务商、不同网段的机器。
+- 证书是 Let's Encrypt IP 证书，约 6 天有效，**没有邮件通知**。靠 `check-mac.sh`（剩余 < 2 天会 WARN）和 `verify` 发现续期失败。Reality 节点本身不用证书，证书失效时先坏的是订阅和规则更新（以及探测 443 时看到的回落站点），代理还能用，但要尽快处理。
+- Xray 固定 v26.7.28，SHA-256 已写在脚本里（该版本已在生产环境同时验证过 Shadowrocket 与 Mihomo）。升级前必须先在测试机上用真实客户端验证。
+- Reality 的 `serverNames` 同时含服务器 IP 和空字符串：客户端不会把 IP 当 SNI 发送。
 - DNS 泄露检测用第三方 `bash.ws`，不可用时是 SKIP，请改用 <https://browserleaks.com/dns> 人工查看。
 - 规则上游（ACL4SSR、MetaCubeX、chnroutes2）的内容我在编写时没能下载到，格式一致性由服务器上的 `sub` 和 `verify` 检查（声明的 behavior 与文件实际内容不符会直接报错，不会发布）。
-
-## 与原项目的差异
-
-| | 原项目 | 本仓库 |
-| --- | --- | --- |
-| 面板 | 3x-ui | 无，Xray 直接由模板生成配置 |
-| 订阅 | 3x-ui 订阅 + 中间层 | 脚本渲染成静态文件，Nginx 在随机路径下提供 |
-| 分流 | 十几个分组 | 两组（代理 / 直连）+ 两份你自己维护的清单 |
-| DNS | 国内 DoH 为主，87 个 AI 域名单独走境外 DoH | 境外 DoH 为主，只有直连域名走国内 DoH |
-| 出站 | ForceIPv4 + 拦截 `::/0` | 同上，且 `direct-ipv4` 是**唯一**的 freedom 出站，并有 verify 和端到端实测 |
-| Xray 运行用户 | root | 专用 `xray` 用户，证书由续期钩子复制给它 |
-| Apple / 微软 | 默认直连的可选分组 | 直连规则集（按你的决定） |
-| 证书续期后 | 重启 x-ui | 同步证书 → 重载 Nginx → 重启 Xray（可关） |

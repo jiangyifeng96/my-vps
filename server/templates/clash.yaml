@@ -1,6 +1,6 @@
 # my-vps：Clash / Mihomo 订阅模板（给 Mac 上的 Clash Verge Rev 用）
 # 由 vps.py 的 sub 阶段渲染：双大括号包起来的是占位符；井号加 @ 开头、@ 结尾的整行是「插入点」，会被替换成生成的内容。
-# 只有两个分组：PROXY（代理）和 DIRECT（直连），兜底走代理。
+# 只有两个去向：PROXY（代理）和 DIRECT（直连），兜底走代理。
 mode: rule
 ipv6: false
 unified-delay: true
@@ -41,20 +41,10 @@ dns:
 #@NAMESERVER_POLICY@
 #@PROXIES@
 proxy-groups:
-- name: AUTO
-  type: fallback
-  proxies:
-  - '{{REALITY_NAME}}'
-  - '{{TLS_NAME}}'
-  url: https://www.gstatic.com/generate_204
-  interval: 300
-  lazy: true
 - name: PROXY
   type: select
   proxies:
-  - AUTO
   - '{{REALITY_NAME}}'
-  - '{{TLS_NAME}}'
 #@RULE_PROVIDERS@
 rules:
 # 1. 服务器自己和局域网：直连

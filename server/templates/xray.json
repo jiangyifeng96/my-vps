@@ -31,35 +31,6 @@
         "destOverride": ["http", "tls", "quic"],
         "routeOnly": true
       }
-    },
-    {
-      "tag": "tls-in",
-      "listen": "0.0.0.0",
-      "port": "{{PORT_TLS}}",
-      "protocol": "vless",
-      "settings": {
-        "clients": "{{CLIENTS_TLS}}",
-        "decryption": "none"
-      },
-      "streamSettings": {
-        "network": "tcp",
-        "security": "tls",
-        "tlsSettings": {
-          "minVersion": "1.2",
-          "alpn": ["h2", "http/1.1"],
-          "certificates": [
-            {
-              "certificateFile": "{{CERT_FILE}}",
-              "keyFile": "{{KEY_FILE}}"
-            }
-          ]
-        }
-      },
-      "sniffing": {
-        "enabled": true,
-        "destOverride": ["http", "tls", "quic"],
-        "routeOnly": true
-      }
     }
   ],
   "outbounds": [
@@ -68,13 +39,23 @@
       "protocol": "freedom",
       "settings": {
         "finalRules": [
-          { "action": "block", "ip": ["::/0"] },
-          { "action": "block", "ip": ["geoip:private"] },
-          { "action": "allow" }
+          {
+            "action": "block",
+            "ip": ["::/0"]
+          },
+          {
+            "action": "block",
+            "ip": ["geoip:private"]
+          },
+          {
+            "action": "allow"
+          }
         ]
       },
       "streamSettings": {
-        "sockopt": { "domainStrategy": "ForceIPv4" }
+        "sockopt": {
+          "domainStrategy": "ForceIPv4"
+        }
       }
     },
     {
@@ -86,9 +67,21 @@
   "routing": {
     "domainStrategy": "AsIs",
     "rules": [
-      { "type": "field", "ip": ["geoip:private"], "outboundTag": "blocked" },
-      { "type": "field", "protocol": ["bittorrent"], "outboundTag": "blocked" },
-      { "type": "field", "network": "tcp,udp", "outboundTag": "direct-ipv4" }
+      {
+        "type": "field",
+        "ip": ["geoip:private"],
+        "outboundTag": "blocked"
+      },
+      {
+        "type": "field",
+        "protocol": ["bittorrent"],
+        "outboundTag": "blocked"
+      },
+      {
+        "type": "field",
+        "network": "tcp,udp",
+        "outboundTag": "direct-ipv4"
+      }
     ]
   }
 }

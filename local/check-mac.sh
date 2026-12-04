@@ -18,7 +18,7 @@ echo "服务器 $IP · 本机时区 $(date +%Z)（出差时本机时区以所在
 echo
 
 # 1. 到服务器的 TCP 连通性：规则里服务器 IP 是直连，所以这一项测的是你当前网络到服务器的真实线路
-for port in 443 2443 2096; do
+for port in 443 2096; do
   if nc -z -G 6 "$IP" "$port" >/dev/null 2>&1; then row PASS "TCP $port 可连"; else
     row FAIL "TCP $port 连不上：当前网络到这个 IP 不通，配置层面没有办法，换网络（手机热点）验证，必要时联系服务商换 IP / 线路"; fi
 done
@@ -31,7 +31,7 @@ if echo | openssl s_client -connect "$IP:2096" -servername "$IP" 2>/dev/null | o
     row WARN "IP 证书 2 天内到期：续期可能失败了，ssh $ALIAS 'journalctl -u my-vps-cert-renew -n 30'，并跑 remote.sh $ALIAS verify"
   fi
 else
-  row FAIL "IP 证书已过期或读不到：2443 备用节点和订阅更新会失败（Reality 主节点不受影响）。跑 remote.sh $ALIAS verify"
+  row FAIL "IP 证书已过期或读不到：订阅和规则更新会失败（Reality 节点本身不受影响，暂时还能用）。跑 remote.sh $ALIAS verify"
 fi
 
 # 3. 出口 IPv4 必须是服务器
