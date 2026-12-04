@@ -1,0 +1,114 @@
+# 必走代理清单（Mac 的 Clash 订阅会直接内置；iPhone 需要自己在 Shadowrocket 里用）
+#
+# 这份清单排在所有直连规则的前面：写在这里的域名，哪怕出现在国内直连列表、Apple、微软
+# 等规则集里，也一律走代理，不会让对方看到大陆 IP。
+#
+# 写法（每行一条，# 开头是注释，可随时增删，改完执行 remote.sh <名称> sync 生效）：
+#   example.com                  只写域名 = 这个域名及其所有子域名
+#   DOMAIN,www.example.com       只匹配这一个域名
+#   DOMAIN-KEYWORD,example       域名里包含这个词就匹配
+#   IP-CIDR,203.0.113.0/24       IP 段
+#   IP-ASN,13335                 整个 ASN
+# 不要在行尾写 ,PROXY 或 ,DIRECT：策略由所在文件决定。
+
+# ---- Claude / Anthropic ----
+anthropic.com
+claude.ai
+claude.com
+clau.de
+claudeusercontent.com
+claudemcpclient.com
+claudemcpcontent.com
+DOMAIN-KEYWORD,anthropic
+DOMAIN-KEYWORD,claude
+
+# ---- OpenAI / ChatGPT ----
+openai.com
+chatgpt.com
+chat.com
+oaistatic.com
+oaiusercontent.com
+oaistatsig.com
+sora.com
+chatgpt.livekit.cloud
+host.livekit.cloud
+turn.livekit.cloud
+DOMAIN-KEYWORD,openai
+
+# ---- AI 网站共用的登录 / 风控 / 统计服务 ----
+DOMAIN,challenges.cloudflare.com
+statsig.com
+statsigapi.net
+segment.io
+featuregates.org
+featureassets.org
+
+# ---- Gemini / Google AI（含登录与共用静态资源，沿用原作者验证过的一份）----
+DOMAIN,ai.google.dev
+DOMAIN,alkalicore-pa.clients6.google.com
+DOMAIN,alkalimakersuite-pa.clients6.google.com
+DOMAIN,webchannel-alkalimakersuite-pa.clients6.google.com
+DOMAIN,cloudaicompanion.googleapis.com
+DOMAIN,cloudcode-pa.googleapis.com
+DOMAIN,daily-cloudcode-pa.googleapis.com
+DOMAIN,notebooklm-pa.googleapis.com
+DOMAIN,notebooklm.googleapis.com
+DOMAIN,antigravity-pa.googleapis.com
+DOMAIN,antigravity.googleapis.com
+DOMAIN,apis.google.com
+DOMAIN,ogs.google.com
+DOMAIN,oauth2.googleapis.com
+DOMAIN,securetoken.googleapis.com
+DOMAIN,identitytoolkit.googleapis.com
+notebooklm.google
+deepmind.google
+deepmind.com
+antigravity-unleash.goog
+antigravity.google
+opal.google
+flow.google
+generativeai.google
+ai.studio
+labs.google
+jules.google
+gemini.google
+makersuite.google.com
+robinfrontend-pa.googleapis.com
+notebook.google.com
+gemini.google.com
+notebooklm.google.com
+bard.google.com
+jules.google.com
+aistudio.google.com
+labs.google.com
+gemini.gstatic.com
+aisandbox-pa.googleapis.com
+aicode.googleapis.com
+aida.googleapis.com
+proactivebackend-pa.googleapis.com
+opal.google.com
+generativelanguage.googleapis.com
+geller-pa.googleapis.com
+stitch.withgoogle.com
+accounts.google.com
+gstatic.com
+googleusercontent.com
+
+# ---- 以下是可选项：需要时去掉行首的 # ----
+# perplexity.ai
+# perplexity.com
+# pplx.ai
+# grok.com
+# x.ai
+# poe.com
+# meta.ai
+# midjourney.com
+# huggingface.co
+# cursor.com
+# cursor.sh
+# githubcopilot.com
+# copilot.com
+# copilot.microsoft.com
+# 微软账号登录（因为 Microsoft 默认直连，Copilot 登录异常时再打开这两行）：
+# DOMAIN,login.live.com
+# DOMAIN,login.microsoftonline.com

@@ -1,0 +1,27 @@
+# 基础直连（沿用原作者的 DirectLite）：网络连通性检测、局域网后缀、几个常用国内站。
+# 一般不用改；你自己要加的直连放在 rules/direct-extra.list。
+# 写法同 rules/proxy-always.list。
+DOMAIN,connectivitycheck.android.com
+DOMAIN,connectivitycheck.gstatic.com
+DOMAIN,detectportal.firefox.com
+DOMAIN,router.asus.com
+lan
+local
+localhost
+msftconnecttest.com
+msftncsi.com
+openwrt.lan
+qq.com
+taobao.com
+tmall.com
+alicdn.com
+aliyun.com
+baidu.com
+bilibili.com
+douyin.com
+jd.com
+mi.com
+wechat.com
+weixin.qq.com
+zhihu.com
+zhimg.com

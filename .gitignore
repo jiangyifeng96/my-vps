@@ -1,0 +1,22 @@
+# macOS / editor
+.DS_Store
+.idea/
+.vscode/
+
+# 仓库里不应该有任何密钥：凭据都在服务器上，由 remote.sh save / pull-backup 拉到本机
+backups/
+*.tar.gz
+*.zip
+my-server-*.md
+secrets/
+.env
+.env.*
+*.pem
+*.key
+id_ed25519*
+id_rsa*
+id_provider*
+
+# Python
+__pycache__/
+*.pyc

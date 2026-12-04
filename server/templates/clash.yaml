@@ -1,0 +1,86 @@
+# my-vps：Clash / Mihomo 订阅模板（给 Mac 上的 Clash Verge Rev 用）
+# 由 vps.py 的 sub 阶段渲染：双大括号包起来的是占位符；井号加 @ 开头、@ 结尾的整行是「插入点」，会被替换成生成的内容。
+# 只有两个分组：PROXY（代理）和 DIRECT（直连），兜底走代理。
+mode: rule
+ipv6: false
+unified-delay: true
+tcp-concurrent: true
+profile:
+  store-selected: true
+  store-fake-ip: true
+dns:
+  enable: true
+  ipv6: false
+  cache-algorithm: arc
+  enhanced-mode: fake-ip
+  fake-ip-range: 198.18.0.1/16
+  fake-ip-filter:
+  - '*.lan'
+  - +.local
+  - +.msftconnecttest.com
+  - +.msftncsi.com
+  # 引导解析：只用来解析下面几个 DoH 的域名（国内的 alidns / doh.pub）
+  default-nameserver:
+  - 223.5.5.5
+  - 119.29.29.29
+  # 默认走境外 DoH，写 IP 不需要引导解析。respect-rules 让这些查询也按规则走代理，不经过本地网络
+  nameserver:
+  - https://1.1.1.1/dns-query
+  - https://8.8.8.8/dns-query
+  respect-rules: true
+  # 解析代理节点自己的域名（本方案的节点是 IP，这里只是 respect-rules 的必填项）
+  proxy-server-nameserver:
+  - https://dns.alidns.com/dns-query
+  - https://doh.pub/dns-query
+  # 只有最终走直连的域名才用国内 DoH
+  direct-nameserver:
+  - https://dns.alidns.com/dns-query
+  - https://doh.pub/dns-query
+  direct-nameserver-follow-policy: true
+  prefer-h3: false
+#@NAMESERVER_POLICY@
+#@PROXIES@
+proxy-groups:
+- name: AUTO
+  type: fallback
+  proxies:
+  - '{{REALITY_NAME}}'
+  - '{{TLS_NAME}}'
+  url: https://www.gstatic.com/generate_204
+  interval: 300
+  lazy: true
+- name: PROXY
+  type: select
+  proxies:
+  - AUTO
+  - '{{REALITY_NAME}}'
+  - '{{TLS_NAME}}'
+#@RULE_PROVIDERS@
+rules:
+# 1. 服务器自己和局域网：直连
+- IP-CIDR,{{SERVER_IP}}/32,DIRECT,no-resolve
+- IP-CIDR,127.0.0.0/8,DIRECT,no-resolve
+- IP-CIDR,10.0.0.0/8,DIRECT,no-resolve
+- IP-CIDR,172.16.0.0/12,DIRECT,no-resolve
+- IP-CIDR,192.168.0.0/16,DIRECT,no-resolve
+- IP-CIDR,169.254.0.0/16,DIRECT,no-resolve
+- IP-CIDR,100.64.0.0/10,DIRECT,no-resolve
+- IP-CIDR6,::1/128,DIRECT,no-resolve
+- IP-CIDR6,fc00::/7,DIRECT,no-resolve
+- IP-CIDR6,fe80::/10,DIRECT,no-resolve
+# 2. 你的必走代理（rules/proxy-always.list），优先级最高
+#@USER_PROXY_RULES@
+# 3. 你的额外直连（rules/direct-extra.list）
+#@USER_DIRECT_RULES@
+# 4. 基础直连（server/templates/direct-base.list）
+#@BASE_DIRECT_RULES@
+# 5. 上游规则集，顺序见 rules/sources.json
+#@UPSTREAM_RULES@
+# 6. 其余国内 IP 直连；腾讯海外网络（微信）直连；最后兜底走代理
+- GEOIP,CN,DIRECT,no-resolve
+- IP-ASN,132203,DIRECT,no-resolve
+- MATCH,PROXY
+find-process-mode: 'off'
+geox-url:
+  mmdb: {{SERVER_URL}}/rules/geoip.metadb
+  asn: {{SERVER_URL}}/rules/GeoLite2-ASN.mmdb

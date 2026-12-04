@@ -1,0 +1,25 @@
+{
+  "_note": "上游规则集。服务器每天把这些文件下载到本机镜像，客户端只从你自己的服务器下载。rules 数组的顺序就是 Clash 里的匹配顺序（排在前面的先匹配）；proxy-always.list 和 direct-extra.list 永远排在它们前面。字段：name=规则集名（只能用字母数字和 - _），file=镜像文件名，url=上游地址，convert=list 表示把 ACL4SSR 的 .list 转成 rule-provider 格式，convert=cidr 表示把纯 IP 段列表转成 ipcidr 格式，behavior=domain/ipcidr/classical，format=yaml（默认）或 mrs，policy=DIRECT 或 PROXY，no_resolve=true 表示规则带 no-resolve（IP 类规则必须带，防 DNS 泄露）。data 是 Clash 的 geoip / ASN 数据库，原样镜像。增删规则集只改这个文件，然后 remote.sh <名称> sync。",
+  "rules": [
+    {"name": "ACL-LocalAreaNetwork", "file": "acl-local.yaml", "url": "https://raw.githubusercontent.com/ACL4SSR/ACL4SSR/master/Clash/LocalAreaNetwork.list", "convert": "list", "behavior": "classical", "policy": "DIRECT"},
+    {"name": "ai-non-cn", "file": "meta-ai-non-cn.mrs", "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/category-ai-!cn.mrs", "behavior": "domain", "format": "mrs", "policy": "PROXY"},
+    {"name": "ACL-UnBan", "file": "acl-unban.yaml", "url": "https://raw.githubusercontent.com/ACL4SSR/ACL4SSR/master/Clash/UnBan.list", "convert": "list", "behavior": "classical", "policy": "DIRECT"},
+    {"name": "ACL-GoogleCN", "file": "acl-google-cn.yaml", "url": "https://raw.githubusercontent.com/ACL4SSR/ACL4SSR/master/Clash/GoogleCN.list", "convert": "list", "behavior": "classical", "policy": "DIRECT"},
+    {"name": "ACL-Apple", "file": "acl-apple.yaml", "url": "https://raw.githubusercontent.com/ACL4SSR/ACL4SSR/master/Clash/Apple.list", "convert": "list", "behavior": "classical", "policy": "DIRECT"},
+    {"name": "ACL-Microsoft", "file": "acl-microsoft.yaml", "url": "https://raw.githubusercontent.com/ACL4SSR/ACL4SSR/master/Clash/Microsoft.list", "convert": "list", "behavior": "classical", "policy": "DIRECT"},
+    {"name": "ACL-OneDrive", "file": "acl-onedrive.yaml", "url": "https://raw.githubusercontent.com/ACL4SSR/ACL4SSR/master/Clash/OneDrive.list", "convert": "list", "behavior": "classical", "policy": "DIRECT"},
+    {"name": "ACL-ProxyGFW", "file": "acl-proxy-gfw.yaml", "url": "https://raw.githubusercontent.com/ACL4SSR/ACL4SSR/master/Clash/ProxyGFWlist.list", "convert": "list", "behavior": "classical", "policy": "PROXY"},
+    {"name": "Meta-CN-Domain", "file": "meta-cn-domain.yaml", "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/cn.yaml", "behavior": "domain", "policy": "DIRECT"},
+    {"name": "ACL-ChinaDomain", "file": "acl-china-domain.yaml", "url": "https://raw.githubusercontent.com/ACL4SSR/ACL4SSR/master/Clash/ChinaDomain.list", "convert": "list", "behavior": "classical", "policy": "DIRECT"},
+    {"name": "ACL-ChinaCompanyIp", "file": "acl-china-company-ip.yaml", "url": "https://raw.githubusercontent.com/ACL4SSR/ACL4SSR/master/Clash/ChinaCompanyIp.list", "convert": "list", "behavior": "classical", "policy": "DIRECT", "no_resolve": true},
+    {"name": "ACL-ChinaIp", "file": "acl-china-ip.yaml", "url": "https://raw.githubusercontent.com/ACL4SSR/ACL4SSR/master/Clash/ChinaIp.list", "convert": "list", "behavior": "classical", "policy": "DIRECT", "no_resolve": true},
+    {"name": "ACL-Download", "file": "acl-download.yaml", "url": "https://raw.githubusercontent.com/ACL4SSR/ACL4SSR/master/Clash/Download.list", "convert": "list", "behavior": "classical", "policy": "DIRECT"},
+    {"name": "ChinaCIDR", "file": "cncidr.yaml", "url": "https://raw.githubusercontent.com/misakaio/chnroutes2/master/chnroutes.txt", "convert": "cidr", "behavior": "ipcidr", "policy": "DIRECT", "no_resolve": true},
+    {"name": "cn-domain", "file": "meta-cn-domain.mrs", "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/cn.mrs", "behavior": "domain", "format": "mrs", "policy": "DIRECT"},
+    {"name": "cn-ip", "file": "meta-cn-ip.mrs", "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geoip/cn.mrs", "behavior": "ipcidr", "format": "mrs", "policy": "DIRECT", "no_resolve": true}
+  ],
+  "data": {
+    "geoip.metadb": "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geoip.metadb",
+    "GeoLite2-ASN.mmdb": "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/GeoLite2-ASN.mmdb"
+  }
+}

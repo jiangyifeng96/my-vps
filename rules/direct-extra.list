@@ -1,0 +1,10 @@
+# 额外直连清单（你自己维护，初始为空）
+#
+# 用途：国内上游列表没有收录、但你希望在大陆直连的网站或 App，例如公司内网、某个银行 App。
+# 优先级：低于 proxy-always.list，高于所有上游规则集。
+# 写法和 proxy-always.list 完全一样，改完执行 remote.sh <名称> sync 生效。
+#
+# 示例（去掉行首的 # 即生效）：
+# mycompany.com.cn
+# DOMAIN,vpn.mycompany.com
+# IP-CIDR,10.20.0.0/16
