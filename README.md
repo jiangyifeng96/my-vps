@@ -16,7 +16,7 @@
 | 目录 | 内容 |
 | --- | --- |
 | `local/` | 在 Mac 上跑：`connect.sh` 免密登录、`remote.sh` 部署/同步/验收、`check-mac.sh` 出差自检 |
-| `server/` | 上传到服务器执行：`vps.py`（部署）、`dns_priority.py`（可选 DNS）、`templates/`（Xray 与 Clash 模板） |
+| `server/` | 上传到服务器执行：`vps.py`（全部逻辑）、`templates/`（Xray 与 Clash 模板） |
 | `rules/` | **你自己维护的**：`proxy-always.list`、`direct-extra.list`；`sources.json` 是上游规则集 |
 
 仓库里**没有任何密钥**：UUID、Reality 密钥、订阅路径都在服务器上现生成，用 `remote.sh <名称> save` 取回。
@@ -60,42 +60,12 @@ Ubuntu 22.04+ / Debian 12+（x86_64 或 arm64，Python ≥ 3.10）；有 root。
 # 1. 建立 ssh 名称（以后 ssh tw 直接登录）。两种登录方式选一种：
 ./local/connect.sh --alias tw --host 1.2.3.4 --password-prompt     # 终端里输入密码
 ./local/connect.sh --alias tw --host 1.2.3.4 --key ~/Desktop/key   # 服务商给的是私钥
-# 2. 一键部署：上传 → 初始化 → 系统加固 → 证书 → Xray → 订阅 → 定时任务 → 验收，保存订阅地址后分别询问两个可选设置
+# 2. 一键部署：上传 → 初始化 → 系统加固 → 证书 → Xray → 订阅 → 定时任务 → 验收，结束时自动把订阅地址存到桌面
 ./local/remote.sh tw deploy --ip 1.2.3.4 --timezone Asia/Taipei
 ```
 
 每个阶段都可以重复执行；报错时先看「停止：」后面的原因，修好后重跑同一阶段（`remote.sh tw cert` 等）。
 部署完成后服务器**关闭密码登录**，只能用 `~/.ssh/my-vps/<名称>/` 里的密钥。
-
-### 部署后的两个可选项
-
-验收通过后，终端会分别询问是否设置 **VPS 系统 DNS**、是否安装 **Mac 断网开关**。每次直接回车都跳过该项。无人值守部署会跳过两项，之后可以单独运行下列命令。
-
-**VPS 的 DNS 优先级**。以 SSH 名称 `tw` 为例，在项目目录运行：
-
-```bash
-./local/remote.sh tw dns          # 查看当前 DNS 和建议顺序
-./local/remote.sh tw dns apply    # 设置首选 1.1.1.1、次选 8.8.8.8
-./local/remote.sh tw dns restore  # 恢复本工具修改前的配置
-```
-
-适用于已经部署的机器。工具会备份原配置，在 VPS 上请求 Google Fonts 的真实字体样式表，验证失败会尝试恢复并报告结果。Mac 导入订阅并开启 TUN 后，可用 `./local/check-mac.sh tw --fonts` 从客户端复测同一资源。修改作用于 VPS 的系统解析器，Clash 的客户端 DNS 仍由订阅管理。
-
-支持静态 `resolv.conf`（同步默认 IPv4 接口的静态 ifupdown DNS 行）和使用 systemd-resolved 的系统（通过独立配置设置全局 DNS 和默认 DNS 路由）。resolved 会按服务器可用性选择上游。遇到其他管理器接管的文件、DHCP 生成的配置或冲突的默认 DNS 路由时，工具会说明原因。备份保存在 VPS 的 `/etc/my-vps/dns-priority.json`，恢复时会检查这些文件有无后续人工修改。
-
-**Mac 断网开关**。在运行 Clash Verge Rev 的 **Mac 终端**，进入本项目目录后运行：
-
-```bash
-./local/install-clash-guard.sh    # 首次安装工具，默认关闭；兼容已有的 local.clash-guard 安装
-clash-guard                      # 等同于 clash-guard status，查询防火墙、TUN 和开机自启
-clash-guard on                   # 开启保护并随 Mac 启动
-clash-guard off                  # 关闭保护并取消开机自启
-clash-guard help                 # 离线查看用法
-```
-
-需要 Apple 命令行工具提供的 `/usr/bin/python3`。安装、查看实时 PF 状态和切换保护会按需请求 Mac 管理员密码。当前支持 Clash Verge Rev 服务模式的 root 核心和 `utun1024`（IPv4 地址 `198.18.0.1`）。开启前建议先导入订阅、打开 TUN。隧道未就绪时，命令会让你确认是否进入拦截模式。
-
-保护范围是普通应用新建的公网 TCP/UDP 连接，包含 IPv4 和 IPv6。允许局域网、规则列出的保留地址、root 进程以及隧道内的流量。守护服务会定期检查并补回自己的 PF 规则。代理节点失效时的分流由 Clash 决定。离线时仍可用 `clash-guard off`；原有急救命令 `sudo sh "/Library/Application Support/clash-guard/off.sh"` 也可用。
 
 ### 一定要备份的两样东西
 

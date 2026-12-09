@@ -1297,8 +1297,6 @@ def main():
     i.add_argument('--ssh-port', type=int)
     for name in PHASES + ['all', 'backup', 'rules', 'rotate-sub']:
         sp.add_parser(name)
-    dns = sp.add_parser('dns', help='VPS 系统 DNS 优先级')
-    dns.add_argument('action', nargs='?', default='status', choices=['status', 'apply', 'restore'])
     v = sp.add_parser('verify')
     v.add_argument('--full', action='store_true', help='额外做证书续期演练和证书一致性检查')
     h = sp.add_parser('cert-hook')
@@ -1309,31 +1307,13 @@ def main():
     if os.geteuid() != 0:
         die('需要 root 权限运行')
     os.umask(0o022)
-    if a.cmd == 'dns':
-        import dns_priority
-        return dns_priority.main([a.action])
     if a.cmd == 'init':
         return cmd_init(a)
     if a.cmd == 'all':
         for ph in PHASES:
             globals()['cmd_' + ph](a)
         a.full = True
-        result = cmd_verify(a)
-        if not result and sys.stdin.isatty() and sys.stdout.isatty():
-            # Direct interactive deployment on a VPS. remote.sh handles its own local prompts.
-            import dns_priority
-            try:
-                try:
-                    dns_priority.main(['status'])
-                    if input('应用上述 VPS DNS 顺序？[y/N] ').lower().strip() in ('y', 'yes'):
-                        dns_priority.main(['apply'])
-                except SystemExit as error:
-                    say(f'DNS 可选设置未完成（{error.code}），可稍后运行 my-vps dns')
-                if input('需要 Mac 断网开关？[y/N] ').lower().strip() in ('y', 'yes'):
-                    say('请在使用代理的 Mac 终端，在项目目录运行 ./local/install-clash-guard.sh')
-            except EOFError:
-                pass
-        return result
+        return cmd_verify(a)
     return globals()['cmd_' + a.cmd.replace('-', '_')](a) or 0
 
 

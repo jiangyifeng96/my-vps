@@ -1,5 +1,0 @@
-table <cg_local4> const { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/24, 239.255.255.250, 255.255.255.255 }
-table <cg_local6> const { ::1, fe80::/10, fc00::/7, ff01::/16, ff02::/16 }
-
-block drop out quick inet proto { tcp udp } from any to ! <cg_local4> user != 0 label "cg4"
-block drop out quick inet6 proto { tcp udp } from any to ! <cg_local6> user != 0 label "cg6"

@@ -2,7 +2,7 @@
 # 在 Mac 上自检：代理是否真的把出口、IPv6、UDP（WebRTC）、DNS 都管住了。
 # 出发前、到达每一个新网络（酒店、公司、家里的宽带）之后都跑一遍。
 #
-#   check-mac.sh <名称> [--fonts]    # <名称> 是 ssh 名称；先在 Clash Verge Rev 里开启「虚拟网卡模式（TUN）」并选「规则」模式
+#   check-mac.sh <名称>        # <名称> 是 ssh 名称；先在 Clash Verge Rev 里开启「虚拟网卡模式（TUN）」并选「规则」模式
 #
 # 判定：PASS 正常；FAIL 有泄露或不可用，必须处理；SKIP 无法判断（第三方服务不可用等）；WARN 提醒。
 set -uo pipefail
@@ -39,20 +39,6 @@ OUT4=$(curl -4 -s -m 12 https://api.ipify.org 2>/dev/null || true)
 if [ "$OUT4" = "$IP" ]; then row PASS "出口 IPv4 = 服务器 $IP"
 elif [ -z "$OUT4" ]; then row FAIL "取不到出口 IP：代理没开或节点不通（先在 Clash Verge Rev 里切到另一个节点试）"
 else row FAIL "出口 IPv4 是 $OUT4，不是服务器 $IP：TUN 虚拟网卡模式没开，或没选「规则」模式，或这个检测站被判成了直连"; fi
-
-# 仅在能确认普通 IPv4 流量经过这台 VPS 时，才把字体请求计入代理验收。
-# 两次请求都跳过显式系统代理，使用当前路由/TUN。
-if [ "${2:-}" = --fonts ]; then
-  font_url='https://fonts.googleapis.com/css2?family=Roboto'
-  if /sbin/route -n get 1.1.1.1 2>/dev/null | grep -Eq 'interface: utun[0-9]+' &&
-     [ "$(curl -q --noproxy '*' -4fsS --max-time 10 https://api.ipify.org 2>/dev/null)" = "$IP" ]; then
-    css=$(curl -q --noproxy '*' -4fsS --max-time 15 "$font_url" 2>/dev/null) &&
-      [[ "$css" == *'@font-face'* ]] && row PASS "Google Fonts 字体样式表可通过当前 TUN 获取" ||
-      row FAIL "Google Fonts 请求失败；请比较 VPS 上的 DNS 和目标地址"
-  else
-    row SKIP "未确认 TUN 的出口是这台 VPS，跳过 Google Fonts 客户端验证"
-  fi
-fi
 
 # 4. IPv6：访问纯 IPv6 目标必须失败；若成功说明 IPv6 绕过了虚拟网卡，网站会看到你的大陆 IPv6
 OUT6=$(curl -6 -s -m 8 https://ipv6.icanhazip.com 2>/dev/null || true)
