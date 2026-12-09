@@ -6,6 +6,7 @@
 #   remote.sh <名称> verify [--full] # 服务器端验收（含端到端实测）
 #   remote.sh <名称> rotate-sub      # 订阅地址泄露时：换新地址，旧地址立刻失效（节点不断线）
 #   remote.sh <名称> upload | init | base | cert | xray | sub | maint | rules | backup   # 单独某个阶段
+#   remote.sh <名称> dns [status|apply|restore]  # 单独查看、设置、恢复 VPS 系统 DNS
 #   remote.sh <名称> save            # 把订阅地址保存到桌面「my-server-<名称>.md」（仅本机账户可读；deploy 结束时自动执行一次）
 #   remote.sh <名称> pull-backup     # 把最新一份服务器配置备份拉到本机 ./backups/（含密钥，已在 .gitignore）
 set -euo pipefail
@@ -13,7 +14,7 @@ ALIAS="${1:?用法：remote.sh <ssh名称> <阶段> [参数]}"; shift
 CMD="${1:?缺少阶段名}"; shift
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 REMOTE=/root/my-vps-deploy
-SSHO=(-o BatchMode=yes -o ServerAliveInterval=30)
+SSHO=(-T -o BatchMode=yes -o ServerAliveInterval=30)
 SUDO=""
 [ "$(ssh "${SSHO[@]}" "$ALIAS" 'id -u')" = 0 ] || SUDO="sudo"
 
@@ -40,7 +41,41 @@ save_info() {
   echo "[remote] 订阅地址已保存：${out}（仅本机账户可读，不要提交到 Git）"
 }
 
+dns() {
+  local action="${1:-status}"
+  case "$action" in status|apply|restore) ;; *) echo '用法：dns [status|apply|restore]' >&2; return 2 ;; esac
+  [ "$#" -le 1 ] || { echo 'dns 只接受一个操作' >&2; return 2; }
+  # 也适用于已部署的旧服务器，不用为 DNS 操作重新部署节点。
+  ssh "${SSHO[@]}" "$ALIAS" "$SUDO python3 -I - $action" < "$HERE/server/dns_priority.py"
+}
+
+confirm() {
+  local answer
+  printf '%s [y/N] ' "$1"
+  IFS= read -r answer && [[ "$answer" =~ ^([yY]|[yY][eE][sS])$ ]]
+}
+
+optional_settings() {
+  if [ ! -t 0 ] || [ ! -t 1 ]; then
+    echo "[remote] 已跳过可选设置。VPS DNS：local/remote.sh $ALIAS dns；Mac 断网开关：local/install-clash-guard.sh"
+    return 0
+  fi
+  echo '[remote] 可选设置 1/2 · VPS 系统 DNS'
+  if dns status && confirm '要在这台 VPS 上应用上述 DNS 顺序吗？'; then
+    dns apply || echo '[remote] DNS 未完成，请查看上方提示。VPS 部署已经完成。' >&2
+  fi
+  echo '[remote] 可选设置 2/2 · Mac 本机断网开关'
+  if confirm '要为使用代理的 Mac 安装终端命令 clash-guard 吗？'; then
+    if [ "$(uname -s)" = Darwin ] && [ -z "${SSH_CONNECTION:-}" ]; then
+      "$HERE/local/install-clash-guard.sh" || echo '[remote] Mac 安装未完成，可以稍后单独运行 local/install-clash-guard.sh。' >&2
+    else
+      echo '请回到使用代理的 Mac 终端，在 my-vps 项目目录执行：./local/install-clash-guard.sh'
+    fi
+  fi
+}
+
 case "$CMD" in
+  dns) dns "$@" ;;
   upload) upload ;;
   deploy)
     upload
@@ -48,6 +83,7 @@ case "$CMD" in
     rc=0; run_remote all || rc=$?
     save_info || true          # 即使验收有失败项，也先把订阅地址存下来
     [ "$rc" = 0 ] || { echo "[remote] 部署完成但验收有失败项，处理后运行：remote.sh $ALIAS verify" >&2; exit "$rc"; }
+    optional_settings
     ;;
   sync)
     upload
